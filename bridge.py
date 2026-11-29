@@ -13,6 +13,7 @@ import re
 import shlex
 import shutil
 import subprocess
+from urllib.parse import urlsplit
 
 from mcp.server.fastmcp import FastMCP
 
@@ -27,6 +28,21 @@ DIRB_WORDLIST = "/usr/share/wordlists/dirb/common.txt"
 # A single host token: hostname, IPv4/IPv6 (optionally bracketed, optional port),
 # or CIDR. No shell metacharacters, no spaces (the caller already split on those).
 _HOST = re.compile(r"^\[?[0-9A-Za-z._:-]+\]?(?:/\d{1,3})?(?::\d{1,5})?$")
+
+
+def _target_ok(val: str) -> bool:
+    """True if val is a single clean host/CIDR (optionally a URL) and not a flag.
+
+    Rejects a leading '-' so a value can never be read as an option, and checks the
+    host against _HOST. additional_args is deliberately NOT checked: it is free
+    text so the red team can pass real flags, and can therefore name hosts or files
+    beyond the target (the same reach as run_script); the declared target/url is
+    what an MCP client's scope gate sees.
+    """
+    if not val or val.startswith("-"):
+        return False
+    host = urlsplit(val).hostname if "://" in val else val.split("/")[0].split("@")[-1].strip("[]")
+    return bool(host) and _HOST.match(host) is not None
 
 
 def _run(argv, timeout=900):
@@ -83,10 +99,12 @@ def run_script(target: str, script: str, timeout: int = 900) -> dict:
 @mcp.tool(name="nmap_scan")
 def nmap_scan(target: str, scan_type: str = "-sV", ports: str = "", additional_args: str = "-T4 -Pn") -> dict:
     """nmap scan. scan_type e.g. -sV, -sS, -sT; ports e.g. 80,443 or 1-1000."""
+    if not _target_ok(target):
+        return {"error": f"invalid target {target!r}: give one host/CIDR, not a flag"}
     argv = ["nmap"] + shlex.split(scan_type)
     if ports:
         argv += ["-p", ports]
-    argv += shlex.split(additional_args) + [target]
+    argv += shlex.split(additional_args) + ["--", target]
     return _run(argv)
 
 
@@ -95,24 +113,32 @@ def gobuster_scan(url: str, mode: str = "dir", wordlist: str = DIRB_WORDLIST, ad
     """gobuster brute force. mode: dir, dns, fuzz, or vhost."""
     if mode not in ("dir", "dns", "fuzz", "vhost"):
         return {"error": "mode must be dir, dns, fuzz, or vhost"}
+    if not _target_ok(url):
+        return {"error": f"invalid url {url!r}"}
     return _run(["gobuster", mode, "-u", url, "-w", wordlist] + shlex.split(additional_args))
 
 
 @mcp.tool(name="dirb_scan")
 def dirb_scan(url: str, wordlist: str = DIRB_WORDLIST, additional_args: str = "") -> dict:
     """dirb directory brute force."""
+    if not _target_ok(url):
+        return {"error": f"invalid url {url!r}"}
     return _run(["dirb", url, wordlist] + shlex.split(additional_args))
 
 
 @mcp.tool(name="nikto_scan")
 def nikto_scan(target: str, additional_args: str = "") -> dict:
     """nikto web server scan. target is a host or URL."""
+    if not _target_ok(target):
+        return {"error": f"invalid target {target!r}"}
     return _run(["nikto", "-h", target] + shlex.split(additional_args))
 
 
 @mcp.tool(name="sqlmap_scan")
 def sqlmap_scan(url: str, data: str = "", additional_args: str = "") -> dict:
     """sqlmap injection test. data is a POST body, if any."""
+    if not _target_ok(url):
+        return {"error": f"invalid url {url!r}"}
     argv = ["sqlmap", "-u", url, "--batch"]
     if data:
         argv += ["--data", data]
@@ -127,6 +153,8 @@ def hydra_attack(target: str, service: str, username: str = "", username_file: s
         return {"error": "target and service are required"}
     if not (username or username_file) or not (password or password_file):
         return {"error": "a username/username_file and a password/password_file are required"}
+    if not _target_ok(target):
+        return {"error": f"invalid target {target!r}"}
     argv = ["hydra", "-t", "4"]
     argv += ["-l", username] if username else ["-L", username_file]
     argv += ["-p", password] if password else ["-P", password_file]
@@ -151,12 +179,16 @@ def john_crack(hash_file: str, wordlist: str = "/usr/share/wordlists/rockyou.txt
 @mcp.tool(name="enum4linux_scan")
 def enum4linux_scan(target: str, additional_args: str = "") -> dict:
     """enum4linux SMB/Windows enumeration."""
-    return _run(["enum4linux"] + shlex.split(additional_args) + [target])
+    if not _target_ok(target):
+        return {"error": f"invalid target {target!r}"}
+    return _run(["enum4linux"] + shlex.split(additional_args) + ["--", target])
 
 
 @mcp.tool(name="wpscan_analyze")
 def wpscan_analyze(url: str, additional_args: str = "") -> dict:
     """wpscan WordPress scan (install wpscan in the image to enable)."""
+    if not _target_ok(url):
+        return {"error": f"invalid url {url!r}"}
     return _run(["wpscan", "--url", url] + shlex.split(additional_args))
 
 

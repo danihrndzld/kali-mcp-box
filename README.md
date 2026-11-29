@@ -105,6 +105,12 @@ docker exec kali-mcp sh -c 'for t in nmap nikto sqlmap hydra; do command -v $t; 
 | `wpscan_analyze` | WordPress scan (needs `wpscan` added, see below). |
 | `server_health` | Reports which tools are installed. |
 
+The `target` / `url` of each tool is validated (a single host, CIDR or URL; never
+a flag), so it can't be turned into an option like `-oN`. The `additional_args`
+field is left free so you can pass real flags — which means, like `run_script`, it
+can name hosts or files beyond the declared target. The declared `target` / `url`
+is what a scope-aware client checks; `additional_args` is not.
+
 ### `run_script` in detail
 
 ```

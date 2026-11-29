@@ -6,10 +6,10 @@ MCP client (Claude, an agent framework, your own code) then gets a set of tools
 like `nmap_scan`, `nikto_scan`, `sqlmap_scan`, and a `run_script` tool that runs
 a whole shell script on the box.
 
-It builds on [MCP-Kali-Server](https://github.com/Wh0am123/MCP-Kali-Server) (the
-`mcp-kali-server` package in Kali) and removes the two tools that let an agent run
-anything with no target in sight, so your scope and approval rules still mean
-something.
+It takes the tool set from [MCP-Kali-Server](https://github.com/Wh0am123/MCP-Kali-Server)
+and reimplements it without that project's HTTP tool API and without the two tools
+that let an agent run anything with no target in sight — so there's no local
+service to call back into, and your scope and approval rules still mean something.
 
 ---
 
@@ -21,9 +21,10 @@ about to touch before it runs.
 
 This box fixes that in two ways:
 
-1. **It drops the wide-open tools.** `execute_command` (run any command) and
-   `metasploit_run` (which built an msfconsole script from unescaped input) are
-   not served.
+1. **There's no "run any command" tool and no local tool API.** `execute_command`
+   and `metasploit_run` (which built an msfconsole script from unescaped input)
+   are gone, and tools run their binaries directly — nothing listens on a port
+   inside the container for a script to call back into.
 2. **It keeps a powerful escape hatch that still names its target.** `run_script`
    takes the target host(s) as a **separate argument** and the script as another.
    Your client can read that target and check it against scope *before* the
@@ -46,8 +47,8 @@ docker run -d --name kali-mcp --restart unless-stopped kali-mcp
 ```
 
 That's it. The container is now running and waiting. Nothing is exposed on your
-network: the tool API listens only inside the container, and MCP talks to it over
-`docker exec`, not a port.
+network — there's no service at all. The container just stays alive, and each MCP
+connection runs the bridge over `docker exec`.
 
 ### Point an MCP client at it
 
@@ -78,10 +79,12 @@ prompt): see [docs/artex.md](docs/artex.md).
 docker exec -i kali-mcp kali-bridge
 ```
 
-Then paste a line of JSON-RPC (or just use your client). A quick health check:
+That starts a bridge speaking JSON-RPC on stdin/stdout (what your client drives).
+To just see the tools are wired, call the `server_health` tool from your client,
+or confirm the binaries are present:
 
 ```sh
-docker exec kali-mcp curl -s localhost:5000/health
+docker exec kali-mcp sh -c 'for t in nmap nikto sqlmap hydra; do command -v $t; done'
 ```
 
 ---
@@ -138,10 +141,11 @@ not name in `target` — same as handing someone a raw shell. The declared
 - Base: `kalilinux/kali-rolling`, pinned by digest.
 - Tools: nmap, nikto, gobuster, dirb, sqlmap, hydra, john, enum4linux, plus the
   `wordlists` package.
-- `mcp-kali-server`: the tool API (loopback only) and the MCP bridge.
-- `bridge.py`: the thin wrapper that drops the two risky tools and adds
-  `run_script`. The image build fails if either risky tool ever comes back or if
-  `run_script` goes missing.
+- `python3-mcp`: the MCP library (FastMCP) the bridge is built on.
+- `bridge.py`: a self-contained MCP server. Each tool runs its binary directly
+  with an argv list (no shell), so there's no HTTP tool API. The image build fails
+  if `execute_command`/`metasploit_run` ever appear or if `run_script` goes
+  missing.
 
 ### Adding tools
 
@@ -153,9 +157,9 @@ add it back, `metasploit_run` is still not served (use `run_script`).
 
 ## Security notes, in plain terms
 
-- **No open ports.** The tool API binds to `127.0.0.1` inside the container. It
-  has no authentication, which is fine *because nothing outside the container can
-  reach it* — MCP comes in over `docker exec`.
+- **No service, no open ports.** Tools run as direct subprocesses of the bridge;
+  nothing listens on a port. There's no local API for a `run_script` body to call
+  back into, so dropping `execute_command` actually sticks.
 - **Root in the container.** Scripts run as root inside the box. That's normal for
   a tools container; don't mount sensitive host paths into it.
 - **It will scan and attack whatever you tell it to.** That's the point. Only use
@@ -170,10 +174,10 @@ add it back, `metasploit_run` is still not served (use `run_script`).
 ## Credits
 
 - [MCP-Kali-Server](https://github.com/Wh0am123/MCP-Kali-Server) by Wh0am123 —
-  the tool API and MCP bridge this image installs and wraps.
+  the tool set this image's bridge is modeled on.
 - [Kali Linux](https://www.kali.org/) — the tools and the base image.
 
 ## License
 
-MIT, for the glue in this repo (`Dockerfile`, `bridge.py`, `entrypoint.sh`). The
+MIT, for the glue in this repo (`Dockerfile`, `bridge.py`). The
 tools it installs keep their own licenses.

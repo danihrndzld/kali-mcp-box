@@ -6,8 +6,6 @@ services:
     image: kali-mcp:local
     container_name: kali-mcp
     restart: unless-stopped
-    # nmap SYN scans (-sS) need raw sockets. Drop these two lines if you only
-    # ever do connect scans (-sT).
+    # nmap SYN scans (-sS) need raw sockets; drop this if you only do -sT connect scans.
     cap_add:
       - NET_RAW
-      - NET_ADMIN

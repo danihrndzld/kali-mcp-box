@@ -1,0 +1,13 @@
+# Convenience: `docker compose up -d --build` builds the image and keeps the
+# box running. MCP clients still connect over `docker exec`, not a port.
+services:
+  kali-mcp:
+    build: .
+    image: kali-mcp:local
+    container_name: kali-mcp
+    restart: unless-stopped
+    # nmap SYN scans (-sS) need raw sockets. Drop these two lines if you only
+    # ever do connect scans (-sT).
+    cap_add:
+      - NET_RAW
+      - NET_ADMIN
